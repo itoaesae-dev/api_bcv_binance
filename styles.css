@@ -656,18 +656,6 @@ a.source-tag {
   font-size: 13px;
 }
 
-.quote-change {
-  min-height: 19px;
-  margin: 5px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.rate-card--primary .quote-change {
-  color: var(--yellow);
-}
-
 .rate-card--parallel .value-caption {
   color: var(--ink-soft);
 }

@@ -42,13 +42,11 @@ const dom = {
   usdValue: document.querySelector("#usdValue"),
   usdUpdated: document.querySelector("#usdUpdated"),
   usdNote: document.querySelector("#usdNote"),
-  usdChange: document.querySelector("#usdChange"),
   usdSparkline: document.querySelector("#usdSparkline"),
   eurCard: document.querySelector("#eurCard"),
   eurValue: document.querySelector("#eurValue"),
   eurUpdated: document.querySelector("#eurUpdated"),
   eurNote: document.querySelector("#eurNote"),
-  eurChange: document.querySelector("#eurChange"),
   parallelCard: document.querySelector("#parallelCard"),
   parallelTitle: document.querySelector("#parallelTitle"),
   parallelSubtitle: document.querySelector("#parallelSubtitle"),
@@ -178,16 +176,6 @@ function formatPercent(value) {
   }).format(value)}%`;
 }
 
-function formatVariation(quote) {
-  if (Number.isFinite(quote?.changePercent)) {
-    return `Variación: ${formatPercent(quote.changePercent)}`;
-  }
-  if (Number.isFinite(quote?.change)) {
-    return `Variación: Bs. ${formatRate(quote.change)}`;
-  }
-  return "Variación no disponible";
-}
-
 function formatUpdatedAt(value) {
   if (!value) return "Sin fecha";
   const parsed = new Date(value);
@@ -260,8 +248,6 @@ function normalizeQuote(raw, key, plan, mode = "live") {
     updatedAt: raw.fechaActualizacion || raw.fecha || null,
     buy: firstFinite([raw.compra, raw.buy]),
     sell: firstFinite([raw.venta, raw.sell]),
-    change: firstFinite([raw.variacion, raw.change_rate]),
-    changePercent: firstFinite([raw.variacionPorcentaje, raw.change_perc]),
     effectiveDate: plan.effectiveDate.toISOString(),
     mode,
   };
@@ -355,8 +341,6 @@ function fallbackQuote(key, plan, cached) {
     updatedAt: source.updatedAt,
     buy: firstFinite([source.buy]),
     sell: firstFinite([source.sell]),
-    change: firstFinite([source.change]),
-    changePercent: firstFinite([source.changePercent]),
     effectiveDate: plan.effectiveDate.toISOString(),
     mode: "local-fallback",
   };
@@ -574,8 +558,6 @@ function renderQuotes(quotes, plan) {
   currentPlan = plan;
   renderQuoteCard(dom.usdCard, dom.usdValue, dom.usdUpdated, dom.usdNote, quotes.usd, plan);
   renderQuoteCard(dom.eurCard, dom.eurValue, dom.eurUpdated, dom.eurNote, quotes.eur, plan);
-  dom.usdChange.textContent = formatVariation(quotes.usd);
-  dom.eurChange.textContent = formatVariation(quotes.eur);
 
   const parallelIsLive = quotes.parallel.mode === "binance-p2p";
   const parallelSourceLabel = getParallelSourceLabel(quotes.parallel);
