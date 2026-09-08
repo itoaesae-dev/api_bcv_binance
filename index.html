@@ -175,9 +175,9 @@
 
           <section class="tools-panel" aria-labelledby="toolsTitle">
             <div class="tools-heading">
-              <div>
-                <p class="section-kicker">Herramientas rápidas</p>
-                <h2 id="toolsTitle">Calcula y comparte con los datos cargados</h2>
+              <div class="tools-heading-copy">
+                <p class="section-kicker">Herramientas</p>
+                <h2 id="toolsTitle">Convierte y comparte</h2>
               </div>
               <div class="action-buttons" aria-label="Acciones de cotización">
                 <button class="secondary-button" id="copyQuoteButton" type="button">Copiar cotización</button>
@@ -186,28 +186,38 @@
             </div>
 
             <div class="calculator" aria-labelledby="calculatorTitle">
-              <div>
+              <div class="calculator-intro">
                 <h3 id="calculatorTitle">Calculadora local</h3>
-                <p class="calculator-help">Convierte con las cotizaciones visibles, sin hacer otra consulta.</p>
+                <p class="calculator-help">Convierte con las cotizaciones que ya están visibles.</p>
               </div>
               <div class="calculator-fields">
-                <label for="calculatorAmount">Monto</label>
-                <input id="calculatorAmount" type="number" inputmode="decimal" min="0" step="any" placeholder="Ingresa un monto" />
-                <label for="calculatorCurrency">Moneda de origen</label>
-                <select id="calculatorCurrency">
-                  <option value="bs">Bs.</option>
-                  <option value="usd">USD (BCV)</option>
-                  <option value="usdt">USDT (Binance P2P)</option>
-                  <option value="eur">EUR (BCV)</option>
-                </select>
+                <div class="calculator-field">
+                  <label for="calculatorAmount">Monto</label>
+                  <input id="calculatorAmount" type="number" inputmode="decimal" min="0" step="any" placeholder="Ej. 100" />
+                </div>
+                <div class="calculator-field">
+                  <label for="calculatorCurrency">Moneda de origen</label>
+                  <select id="calculatorCurrency">
+                    <option value="bs">Bs.</option>
+                    <option value="usd">USD (BCV)</option>
+                    <option value="usdt">USDT (Binance P2P)</option>
+                    <option value="eur">EUR (BCV)</option>
+                  </select>
+                </div>
               </div>
-              <div class="calculator-result" id="calculatorResult" aria-live="polite">Ingresa un monto para calcular.</div>
-              <p class="calculator-source" id="calculatorSource">Fuente: esperando cotizaciones.</p>
+              <div class="calculator-output">
+                <span class="calculator-output-label">Resultado</span>
+                <div class="calculator-result" id="calculatorResult" aria-live="polite">Ingresa un monto para calcular.</div>
+                <p class="calculator-source" id="calculatorSource">Fuente: esperando cotizaciones.</p>
+              </div>
             </div>
 
-            <p class="p2p-explanation" id="p2pExplanation">
-              La explicación del método aparecerá cuando se conozca la fuente efectiva.
-            </p>
+            <details class="p2p-details">
+              <summary>Ver cómo se calcula el valor Binance P2P</summary>
+              <p class="p2p-explanation" id="p2pExplanation">
+                La explicación del método aparecerá cuando se conozca la fuente efectiva.
+              </p>
+            </details>
           </section>
         </section>
 
