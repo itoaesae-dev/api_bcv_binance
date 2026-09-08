@@ -655,8 +655,27 @@ a.source-tag {
   font-size: 13px;
 }
 
+.quote-change {
+  min-height: 19px;
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.rate-card--primary .quote-change {
+  color: var(--yellow);
+}
+
 .rate-card--parallel .value-caption {
   color: var(--ink-soft);
+}
+
+.p2p-method-note {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.25;
 }
 
 .parallel-orders {
@@ -666,6 +685,10 @@ a.source-tag {
   margin-top: 20px;
   padding-top: 11px;
   border-top: 1px solid rgba(24, 35, 61, 0.18);
+}
+
+.parallel-orders[hidden] {
+  display: none;
 }
 
 .parallel-orders div {
@@ -757,6 +780,137 @@ a.source-tag {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 2.5;
+}
+
+.tools-panel {
+  margin-top: 14px;
+  padding: 24px;
+  background: var(--paper-warm);
+  border: 1px solid var(--line);
+  border-radius: 8px 24px 24px 24px;
+}
+
+.tools-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.tools-heading h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(1.55rem, 2.4vw, 2.1rem);
+  font-weight: 600;
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+
+.action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.secondary-button {
+  min-height: 38px;
+  padding: 0 13px;
+  color: var(--ink);
+  background: var(--paper-deep);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.secondary-button:hover {
+  background: var(--yellow-soft);
+}
+
+.secondary-button--accent {
+  color: var(--ink);
+  background: var(--mint);
+  border-color: var(--ink);
+}
+
+.calculator {
+  display: grid;
+  grid-template-columns: minmax(170px, 0.7fr) minmax(260px, 1fr) minmax(230px, 1.2fr);
+  align-items: end;
+  gap: 18px;
+  margin-top: 22px;
+  padding: 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.calculator > * {
+  min-width: 0;
+}
+
+.calculator h3 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.4rem;
+  letter-spacing: -0.045em;
+}
+
+.calculator-help,
+.calculator-source,
+.p2p-explanation {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.calculator-fields {
+  display: grid;
+  grid-template-columns: auto minmax(90px, 1fr) auto minmax(110px, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.calculator-fields label {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.calculator-fields input,
+.calculator-fields select {
+  min-width: 0;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 9px;
+  color: var(--ink);
+  background: var(--paper-warm);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.calculator-fields input:focus-visible,
+.calculator-fields select:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 2px;
+}
+
+.calculator-result {
+  color: var(--ink);
+  font-family: var(--display);
+  font-size: 1.15rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.p2p-explanation {
+  max-width: 95ch;
+  margin-top: 16px;
+  line-height: 1.4;
 }
 
 .insights-grid {
@@ -1004,6 +1158,18 @@ a.source-tag {
   .insights-grid {
     grid-template-columns: minmax(0, 1fr) minmax(280px, 0.75fr);
   }
+
+  .calculator {
+    grid-template-columns: minmax(170px, 0.7fr) minmax(280px, 1fr);
+  }
+
+  .calculator-fields {
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  }
+
+  .calculator-result {
+    grid-column: 2;
+  }
 }
 
 @media (max-width: 720px) {
@@ -1092,6 +1258,28 @@ a.source-tag {
     flex-direction: column;
     gap: 6px;
   }
+
+  .tools-heading {
+    display: block;
+  }
+
+  .action-buttons {
+    justify-content: flex-start;
+    margin-top: 18px;
+  }
+
+  .calculator {
+    grid-template-columns: 1fr;
+  }
+
+  .calculator-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .calculator-fields,
+  .calculator-result {
+    grid-column: auto;
+  }
 }
 
 @media (max-width: 430px) {
@@ -1129,6 +1317,11 @@ a.source-tag {
     padding-right: 6px;
     padding-left: 6px;
   }
+
+  .tools-panel {
+    padding: 20px;
+  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -33,7 +33,7 @@ const FALLBACK_QUOTES = {
 const dom = {
   refreshButton: document.querySelector("#refreshButton"),
   headerUpdated: document.querySelector("#headerUpdated"),
-  dateBriefTitle: document.querySelector("#dateBriefTitle"),
+  consultedAt: document.querySelector("#consultedAt"),
   effectiveDateLabel: document.querySelector("#effectiveDateLabel"),
   dateRuleNote: document.querySelector("#dateRuleNote"),
   dataState: document.querySelector("#dataState"),
@@ -42,16 +42,23 @@ const dom = {
   usdValue: document.querySelector("#usdValue"),
   usdUpdated: document.querySelector("#usdUpdated"),
   usdNote: document.querySelector("#usdNote"),
+  usdChange: document.querySelector("#usdChange"),
   usdSparkline: document.querySelector("#usdSparkline"),
   eurCard: document.querySelector("#eurCard"),
   eurValue: document.querySelector("#eurValue"),
   eurUpdated: document.querySelector("#eurUpdated"),
   eurNote: document.querySelector("#eurNote"),
+  eurChange: document.querySelector("#eurChange"),
   parallelCard: document.querySelector("#parallelCard"),
+  parallelTitle: document.querySelector("#parallelTitle"),
+  parallelSubtitle: document.querySelector("#parallelSubtitle"),
   parallelSource: document.querySelector("#parallelSource"),
   parallelValue: document.querySelector("#parallelValue"),
+  parallelValueCaption: document.querySelector("#parallelValueCaption"),
   parallelBuy: document.querySelector("#parallelBuy"),
   parallelSell: document.querySelector("#parallelSell"),
+  parallelOrders: document.querySelector("#parallelOrders"),
+  parallelMethodNote: document.querySelector("#parallelMethodNote"),
   parallelUpdated: document.querySelector("#parallelUpdated"),
   parallelGap: document.querySelector("#parallelGap"),
   trendChart: document.querySelector("#trendChart"),
@@ -59,10 +66,19 @@ const dom = {
   trendLatest: document.querySelector("#trendLatest"),
   trendEnd: document.querySelector("#trendEnd"),
   toast: document.querySelector("#toast"),
+  calculatorAmount: document.querySelector("#calculatorAmount"),
+  calculatorCurrency: document.querySelector("#calculatorCurrency"),
+  calculatorResult: document.querySelector("#calculatorResult"),
+  calculatorSource: document.querySelector("#calculatorSource"),
+  p2pExplanation: document.querySelector("#p2pExplanation"),
+  copyQuoteButton: document.querySelector("#copyQuoteButton"),
+  shareQuoteButton: document.querySelector("#shareQuoteButton"),
 };
 
 let activeController = null;
 let toastTimeout = null;
+let currentQuotes = null;
+let currentPlan = null;
 
 function getCaracasDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -162,6 +178,16 @@ function formatPercent(value) {
   }).format(value)}%`;
 }
 
+function formatVariation(quote) {
+  if (Number.isFinite(quote?.changePercent)) {
+    return `Variación: ${formatPercent(quote.changePercent)}`;
+  }
+  if (Number.isFinite(quote?.change)) {
+    return `Variación: Bs. ${formatRate(quote.change)}`;
+  }
+  return "Variación no disponible";
+}
+
 function formatUpdatedAt(value) {
   if (!value) return "Sin fecha";
   const parsed = new Date(value);
@@ -179,6 +205,16 @@ function formatUpdatedAt(value) {
 function formatTime(value = new Date()) {
   return new Intl.DateTimeFormat("es-VE", {
     timeZone: TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(value);
+}
+
+function formatConsultedAt(value = new Date()) {
+  return new Intl.DateTimeFormat("es-VE", {
+    timeZone: TIME_ZONE,
+    day: "2-digit",
+    month: "short",
     hour: "2-digit",
     minute: "2-digit",
   }).format(value);
@@ -279,7 +315,7 @@ async function fetchOfficial(key, plan, signal) {
 async function fetchBinance(plan, signal) {
   try {
     const raw = await fetchLocalJson(`/api/binance?refresh=${Date.now()}`, signal);
-    const mode = raw.fuente === "binance-p2p" ? "binance-p2p" : "binance";
+    const mode = raw.fuente === "binance-p2p" ? "binance-p2p" : "parallel-fallback";
     return normalizeQuote(raw, "parallel", plan, mode);
   } catch (error) {
     // Permite que el dashboard siga funcionando si se sirve como estático.
@@ -346,17 +382,45 @@ function setLoadingState(isLoading) {
 }
 
 function renderDatePlan(plan) {
-  const todayLabel = formatLongDate(plan.today.dateOnly);
   const effectiveLabel = formatLongDate(plan.effectiveDate);
   const fridaySwitchLabel = formatHourLabel(FRIDAY_MONDAY_SWITCH_HOUR);
 
-  dom.dateBriefTitle.textContent = capitalize(todayLabel);
+  dom.consultedAt.textContent = formatConsultedAt();
   dom.effectiveDateLabel.textContent = plan.usesMondayDate
     ? `Lunes · ${capitalize(effectiveLabel)}`
     : capitalize(effectiveLabel);
   dom.dateRuleNote.textContent = plan.usesMondayDate
     ? "Dólar y euro BCV buscan el monto del lunes siguiente. Si todavía no se publica, se muestra el último dato disponible."
     : `Viernes usa su propio monto hasta las ${fridaySwitchLabel}; después salta al lunes siguiente. Sábado y domingo también toman el lunes.`;
+}
+
+function getParallelSourceLabel(quote) {
+  if (quote?.mode === "binance-p2p") return "Binance P2P";
+  if (quote?.mode === "parallel-fallback") return "Respaldo de DolarApi";
+  return "Respaldo local";
+}
+
+function getParallelCalculatorLabel(quote) {
+  return quote?.mode === "binance-p2p" ? "USDT Binance P2P" : "Paralelo (respaldo)";
+}
+
+function getQuoteStatus(quote) {
+  switch (quote?.mode) {
+    case "live":
+      return "dato actual";
+    case "monday":
+      return "histórico del lunes";
+    case "monday-fallback":
+      return "respaldo: fecha objetivo aún no publicada";
+    case "binance-p2p":
+      return "P2P en vivo";
+    case "parallel-fallback":
+      return "respaldo de DolarApi";
+    case "local-fallback":
+      return "respaldo local";
+    default:
+      return "estado no disponible";
+  }
 }
 
 function capitalize(value) {
@@ -379,29 +443,174 @@ function renderQuoteCard(card, valueNode, updatedNode, noteNode, quote, plan, ba
   }
 }
 
+function renderCalculator() {
+  const amountText = dom.calculatorAmount.value.trim();
+  const amount = Number(amountText);
+  const currency = dom.calculatorCurrency.value;
+  const quotes = currentQuotes;
+
+  if (!amountText || !Number.isFinite(amount) || amount < 0) {
+    dom.calculatorResult.textContent = "Ingresa un monto válido para calcular.";
+    dom.calculatorSource.textContent = "Fuente: esperando un monto y cotizaciones disponibles.";
+    return;
+  }
+  if (!quotes) {
+    dom.calculatorResult.textContent = "Las cotizaciones todavía están cargando.";
+    dom.calculatorSource.textContent = "Fuente: esperando cotizaciones.";
+    return;
+  }
+
+  const usdBcv = Number.isFinite(quotes.usd?.value) ? quotes.usd.value : null;
+  const eurBcv = Number.isFinite(quotes.eur?.value) ? quotes.eur.value : null;
+  const binance = Number.isFinite(quotes.parallel?.value) ? quotes.parallel.value : null;
+
+  if (currency === "bs") {
+    const results = [];
+    if (usdBcv > 0) results.push(`USD BCV: ${formatRate(amount / usdBcv)}`);
+    if (binance > 0) results.push(`${getParallelCalculatorLabel(quotes.parallel)}: ${formatRate(amount / binance)}`);
+    if (eurBcv > 0) results.push(`EUR BCV: ${formatRate(amount / eurBcv)}`);
+    dom.calculatorResult.textContent = results.length
+      ? `Bs. ${formatRate(amount)} equivalen a ${results.join(" · ")}.`
+      : "No hay cotizaciones válidas para convertir este monto.";
+    const sources = [
+      usdBcv > 0 ? "dólar BCV" : null,
+      binance > 0 ? getParallelSourceLabel(quotes.parallel) : null,
+      eurBcv > 0 ? "euro BCV" : null,
+    ].filter(Boolean);
+    const fallbackNotice = quotes.parallel.mode === "binance-p2p"
+      ? ""
+      : " Binance no está disponible; la tarjeta muestra un respaldo.";
+    dom.calculatorSource.textContent = sources.length
+      ? `Fuentes usadas: ${sources.join(", ")}.${fallbackNotice}`
+      : "Fuente no disponible: faltan cotizaciones válidas.";
+    return;
+  }
+
+  const binanceIsLive = quotes.parallel.mode === "binance-p2p";
+  const rate = currency === "usd"
+    ? usdBcv
+    : currency === "eur"
+      ? eurBcv
+      : binanceIsLive
+        ? binance
+        : null;
+  const label = currency === "usd"
+    ? "USD BCV"
+    : currency === "eur"
+      ? "EUR BCV"
+      : quotes.parallel.mode === "binance-p2p"
+        ? "USDT Binance P2P"
+        : "Paralelo (respaldo)";
+  const source = currency === "usd"
+    ? "dólar BCV"
+    : currency === "eur"
+      ? "euro BCV"
+      : getParallelSourceLabel(quotes.parallel);
+  if (currency === "usdt" && !binanceIsLive) {
+    dom.calculatorResult.textContent = "USDT Binance P2P no está disponible para convertir ahora.";
+    dom.calculatorSource.textContent = `${getParallelSourceLabel(quotes.parallel)}: la tarjeta muestra un valor separado como referencia.`;
+    return;
+  }
+  dom.calculatorResult.textContent = rate > 0
+    ? `${formatRate(amount)} ${label} = Bs. ${formatRate(amount * rate)}.`
+    : `No hay una cotización válida para ${label}.`;
+  dom.calculatorSource.textContent = rate > 0
+    ? `Fuente usada: ${source}.`
+    : `Fuente no disponible: ${source}.`;
+}
+
+function buildQuoteText() {
+  if (!currentQuotes) return "Cotizaciones todavía no disponibles.";
+  const { usd, eur, parallel } = currentQuotes;
+  const gap = Number.isFinite(usd?.value) && usd.value > 0 && Number.isFinite(parallel?.value)
+    ? ((parallel.value - usd.value) / usd.value) * 100
+    : null;
+  const absoluteGap = Number.isFinite(usd?.value) && Number.isFinite(parallel?.value)
+    ? parallel.value - usd.value
+    : null;
+  const direction = Number.isFinite(gap) ? gap >= 0 ? "sobre" : "bajo" : null;
+  const effectiveDate = currentPlan ? formatLongDate(currentPlan.effectiveDate) : "fecha no disponible";
+  return [
+    "Valor local · Cotizaciones",
+    `Consulta: ${formatConsultedAt()}`,
+    `Fecha objetivo BCV: ${effectiveDate}`,
+    `Dólar BCV: Bs. ${formatRate(usd?.value)} · dato: ${formatUpdatedAt(usd?.updatedAt)} · estado: ${getQuoteStatus(usd)}`,
+    `Euro BCV: Bs. ${formatRate(eur?.value)} · dato: ${formatUpdatedAt(eur?.updatedAt)} · estado: ${getQuoteStatus(eur)}`,
+    `${parallel?.mode === "binance-p2p" ? "USDT Binance P2P" : "Paralelo (respaldo)"}: Bs. ${formatRate(parallel?.value)} · fuente: ${getParallelSourceLabel(parallel)} · dato: ${formatUpdatedAt(parallel?.updatedAt)} · estado: ${getQuoteStatus(parallel)}`,
+    Number.isFinite(gap) && Number.isFinite(absoluteGap)
+      ? `${parallel?.mode === "binance-p2p" ? "Binance" : "Paralelo (respaldo)"} está ${formatPercent(gap)} ${direction} BCV · diferencia absoluta: Bs. ${formatRate(Math.abs(absoluteGap))}`
+      : "Brecha respecto a BCV: no disponible",
+  ].join("\n");
+}
+
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // El contexto puede no tener permiso de portapapeles; continúa con el respaldo.
+    }
+  }
+  const helper = document.createElement("textarea");
+  helper.value = text;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.append(helper);
+  helper.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  helper.remove();
+  return copied;
+}
+
 function renderQuotes(quotes, plan) {
+  currentQuotes = quotes;
+  currentPlan = plan;
   renderQuoteCard(dom.usdCard, dom.usdValue, dom.usdUpdated, dom.usdNote, quotes.usd, plan);
   renderQuoteCard(dom.eurCard, dom.eurValue, dom.eurUpdated, dom.eurNote, quotes.eur, plan);
+  dom.usdChange.textContent = formatVariation(quotes.usd);
+  dom.eurChange.textContent = formatVariation(quotes.eur);
 
   const parallelIsLive = quotes.parallel.mode === "binance-p2p";
+  const parallelSourceLabel = getParallelSourceLabel(quotes.parallel);
   dom.parallelCard.classList.toggle("is-stale", !parallelIsLive);
-  dom.parallelSource.textContent = quotes.parallel.mode === "binance-p2p"
-    ? "Binance P2P"
-    : quotes.parallel.mode === "parallel-fallback"
-      ? "DolarApi"
-      : "Respaldo";
-  dom.parallelSource.href = quotes.parallel.mode === "binance-p2p"
+  dom.parallelTitle.textContent = parallelIsLive ? "USDT Binance" : "Paralelo (respaldo)";
+  dom.parallelSubtitle.textContent = parallelIsLive ? "Mercado P2P de USDT" : parallelSourceLabel;
+  dom.parallelSource.textContent = parallelSourceLabel;
+  dom.parallelSource.href = parallelIsLive
     ? "https://p2p.binance.com/"
       : "https://dolarapi.com/docs/venezuela/";
   dom.parallelValue.textContent = formatRate(quotes.parallel.value);
+  dom.parallelValueCaption.textContent = parallelIsLive
+    ? "promedio por 1 USDT"
+    : "valor de respaldo; no es una cotización P2P Binance";
   dom.parallelBuy.textContent = formatRate(quotes.parallel.buy);
   dom.parallelSell.textContent = formatRate(quotes.parallel.sell);
+  dom.parallelOrders.hidden = !parallelIsLive;
+  dom.parallelMethodNote.textContent = parallelIsLive
+    ? "USDT/VES · anuncios de comerciantes · todos los métodos de pago · hasta 20 anuncios por lado"
+    : `Binance P2P no está disponible; se muestra ${parallelSourceLabel.toLowerCase()} como referencia del dato actual.`;
+  dom.p2pExplanation.textContent = parallelIsLive
+    ? "Binance P2P consulta el par USDT/VES con anuncios de comerciantes y todos los métodos de pago. Comprar USDT usa el menor anuncio BUY, vender USDT el mayor SELL y el promedio mostrado es (compra + venta) / 2. No representa una cantidad real recibida ni enumera métodos individuales."
+    : `Binance P2P no está disponible. La tarjeta, la brecha y la calculadora muestran ${parallelSourceLabel.toLowerCase()}; no representan anuncios, comerciantes ni métodos de pago de Binance.`;
   dom.parallelUpdated.textContent = formatUpdatedAt(quotes.parallel.updatedAt);
 
-  const gap = quotes.usd.value > 0
+  const gap = Number.isFinite(quotes.usd.value) && quotes.usd.value > 0 && Number.isFinite(quotes.parallel.value)
     ? ((quotes.parallel.value - quotes.usd.value) / quotes.usd.value) * 100
     : null;
-  dom.parallelGap.textContent = `${formatPercent(gap)} vs. BCV`;
+  const absoluteGap = Number.isFinite(quotes.usd.value) && Number.isFinite(quotes.parallel.value)
+    ? quotes.parallel.value - quotes.usd.value
+    : null;
+  dom.parallelGap.textContent = Number.isFinite(gap) && Number.isFinite(absoluteGap)
+    ? `${parallelIsLive ? "Binance" : "Paralelo (respaldo)"} está ${formatPercent(gap)} ${gap >= 0 ? "sobre" : "bajo"} BCV · Bs. ${formatRate(Math.abs(absoluteGap))}`
+    : "Brecha respecto a BCV no disponible";
+  renderCalculator();
 }
 
 function createChartPath(points) {
@@ -545,6 +754,31 @@ dom.refreshButton.addEventListener("click", () => {
     dom.dataState.textContent = "No se pudo actualizar. Intenta de nuevo.";
     setLoadingState(false);
   });
+});
+
+dom.calculatorAmount.addEventListener("input", renderCalculator);
+dom.calculatorCurrency.addEventListener("change", renderCalculator);
+dom.copyQuoteButton.addEventListener("click", async () => {
+  const copied = await copyText(buildQuoteText());
+  showToast(copied ? "Cotización copiada." : "No se pudo copiar la cotización.");
+});
+dom.shareQuoteButton.addEventListener("click", async () => {
+  const text = buildQuoteText();
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share({ title: "Valor local · Cotizaciones", text });
+      showToast("Cotización compartida.");
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        showToast("Compartir cancelado");
+        return;
+      }
+      // Otros errores o indisponibilidad usan el respaldo de copia.
+    }
+  }
+  const copied = await copyText(text);
+  showToast(copied ? "Compartir no está disponible; cotización copiada." : "No se pudo compartir ni copiar la cotización.");
 });
 
 function showToast(message) {

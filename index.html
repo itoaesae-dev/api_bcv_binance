@@ -51,7 +51,8 @@
             <div class="rates-context" aria-label="Fecha y vigencia BCV">
               <div class="rates-context-date">
                 <span class="context-dot" aria-hidden="true"></span>
-                <strong id="dateBriefTitle">Cargando fecha…</strong>
+                <span>Consulta</span>
+                <strong id="consultedAt">Cargando…</strong>
               </div>
               <div class="rates-context-rule">
                 <span>Vigencia BCV</span>
@@ -84,6 +85,7 @@
                 <span class="rate-value" id="usdValue">—</span>
               </div>
               <p class="value-caption">por 1 dólar estadounidense</p>
+              <p class="quote-change" id="usdChange">Variación no disponible</p>
 
               <div class="card-footer">
                 <div class="update-copy">
@@ -112,6 +114,7 @@
                 <span class="rate-value" id="eurValue">—</span>
               </div>
               <p class="value-caption">por 1 euro</p>
+              <p class="quote-change" id="eurChange">Variación no disponible</p>
 
               <div class="card-footer">
                 <div class="update-copy">
@@ -128,8 +131,8 @@
                   <span></span>
                 </div>
                 <div class="card-title">
-                  <h3>Dólar Binance</h3>
-                  <p>Mercado P2P de USDT</p>
+                  <h3 id="parallelTitle">USDT</h3>
+                  <p id="parallelSubtitle">Fuente pendiente</p>
                 </div>
                 <a
                   class="source-tag source-tag--light"
@@ -138,7 +141,7 @@
                   target="_blank"
                   rel="noreferrer"
                 >
-                  Binance P2P
+                  Fuente pendiente
                 </a>
               </div>
 
@@ -146,28 +149,66 @@
                 <span class="value-currency">Bs.</span>
                 <span class="rate-value" id="parallelValue">—</span>
               </div>
-              <p class="value-caption">promedio por 1 USDT</p>
+              <p class="value-caption" id="parallelValueCaption">promedio por 1 USDT</p>
 
-              <div class="parallel-orders" aria-label="Precios de compra y venta Binance">
+              <div class="parallel-orders" id="parallelOrders" aria-label="Precios de compra y venta Binance" hidden>
                 <div>
-                  <span>Compra</span>
+                  <span>Comprar USDT</span>
                   <strong>Bs. <b id="parallelBuy">—</b></strong>
                 </div>
                 <div>
-                  <span>Venta</span>
+                  <span>Vender USDT</span>
                   <strong>Bs. <b id="parallelSell">—</b></strong>
                 </div>
               </div>
+              <p class="p2p-method-note" id="parallelMethodNote">Esperando la fuente efectiva del dato.</p>
 
               <div class="card-footer">
                 <div class="update-copy">
                   <span>Último dato</span>
                   <strong id="parallelUpdated">—</strong>
                 </div>
-                <span class="gap-note" id="parallelGap">— vs. BCV</span>
+                <span class="gap-note" id="parallelGap">Brecha no disponible</span>
               </div>
             </article>
           </div>
+
+          <section class="tools-panel" aria-labelledby="toolsTitle">
+            <div class="tools-heading">
+              <div>
+                <p class="section-kicker">Herramientas rápidas</p>
+                <h2 id="toolsTitle">Calcula y comparte con los datos cargados</h2>
+              </div>
+              <div class="action-buttons" aria-label="Acciones de cotización">
+                <button class="secondary-button" id="copyQuoteButton" type="button">Copiar cotización</button>
+                <button class="secondary-button secondary-button--accent" id="shareQuoteButton" type="button">Compartir</button>
+              </div>
+            </div>
+
+            <div class="calculator" aria-labelledby="calculatorTitle">
+              <div>
+                <h3 id="calculatorTitle">Calculadora local</h3>
+                <p class="calculator-help">Convierte con las cotizaciones visibles, sin hacer otra consulta.</p>
+              </div>
+              <div class="calculator-fields">
+                <label for="calculatorAmount">Monto</label>
+                <input id="calculatorAmount" type="number" inputmode="decimal" min="0" step="any" placeholder="Ingresa un monto" />
+                <label for="calculatorCurrency">Moneda de origen</label>
+                <select id="calculatorCurrency">
+                  <option value="bs">Bs.</option>
+                  <option value="usd">USD (BCV)</option>
+                  <option value="usdt">USDT (Binance P2P)</option>
+                  <option value="eur">EUR (BCV)</option>
+                </select>
+              </div>
+              <div class="calculator-result" id="calculatorResult" aria-live="polite">Ingresa un monto para calcular.</div>
+              <p class="calculator-source" id="calculatorSource">Fuente: esperando cotizaciones.</p>
+            </div>
+
+            <p class="p2p-explanation" id="p2pExplanation">
+              La explicación del método aparecerá cuando se conozca la fuente efectiva.
+            </p>
+          </section>
         </section>
 
         <section class="insights-grid" aria-label="Contexto de las cotizaciones">
