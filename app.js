@@ -1,4 +1,5 @@
 const API_BASE = "https://ve.dolarapi.com/v1";
+const BCV_TODAY_API_BASE = "https://bcv.today/api/v1";
 const TIME_ZONE = "America/Caracas";
 // El BCV suele publicar el valor del lunes el viernes al final de la tarde.
 // Si el banco cambia la hora de actualización, basta con cambiar este valor a 17.
@@ -116,9 +117,10 @@ function getDatePlan(now = new Date()) {
   const today = getCaracasDateParts(now);
   let effectiveDate = today.dateOnly;
   const isWeekend = today.weekday === 0 || today.weekday === 6;
+  const isMonday = today.weekday === 1;
   const isFridayAfterBankUpdate = today.weekday === 5
     && today.hour >= FRIDAY_MONDAY_SWITCH_HOUR;
-  const usesMondayDate = isWeekend || isFridayAfterBankUpdate;
+  const usesMondayDate = isWeekend || isFridayAfterBankUpdate || isMonday;
 
   if (today.weekday === 5 && isFridayAfterBankUpdate) {
     effectiveDate = addDays(today.dateOnly, 3);
@@ -126,12 +128,21 @@ function getDatePlan(now = new Date()) {
   if (today.weekday === 6) effectiveDate = addDays(today.dateOnly, 2);
   if (today.weekday === 0) effectiveDate = addDays(today.dateOnly, 1);
 
+  // El lunes puede no tener una fila propia: el BCV suele publicar entonces la
+  // tasa con vigencia del martes. Nunca se acepta una respuesta vieja por tener
+  // solamente un monto válido.
+  const targetDates = usesMondayDate
+    ? [effectiveDate, addDays(effectiveDate, 1)]
+    : [effectiveDate];
+
   return {
     today,
     effectiveDate,
     isWeekend,
+    isMonday,
     isFridayAfterBankUpdate,
     usesMondayDate,
+    targetDates,
   };
 }
 
@@ -140,6 +151,15 @@ function toApiDate(date) {
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");
   return `${year}/${month}/${day}`;
+}
+
+function toIsoDate(date) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+function dateMatches(rawDate, targetDate) {
+  if (!rawDate) return false;
+  return String(rawDate).slice(0, 10) === toIsoDate(targetDate);
 }
 
 function formatLongDate(date) {
@@ -236,7 +256,7 @@ function pickValue(quote) {
   ]);
 }
 
-function normalizeQuote(raw, key, plan, mode = "live") {
+function normalizeQuote(raw, key, plan, mode = "live", effectiveDate = plan.effectiveDate) {
   const value = pickValue(raw);
   if (!Number.isFinite(value)) throw new Error(`La respuesta de ${key} no tiene un monto válido.`);
 
@@ -248,7 +268,7 @@ function normalizeQuote(raw, key, plan, mode = "live") {
     updatedAt: raw.fechaActualizacion || raw.fecha || null,
     buy: firstFinite([raw.compra, raw.buy]),
     sell: firstFinite([raw.venta, raw.sell]),
-    effectiveDate: plan.effectiveDate.toISOString(),
+    effectiveDate: effectiveDate.toISOString(),
     mode,
   };
 }
@@ -276,6 +296,47 @@ async function fetchLocalJson(path, signal) {
   return fetchJsonFrom("", path, signal);
 }
 
+async function fetchBcvTodayQuote(key, targetDate, signal) {
+  const raw = await fetchJsonFrom(
+    BCV_TODAY_API_BASE,
+    `/history/${toIsoDate(targetDate)}.json`,
+    signal,
+  );
+  const currency = key === "eur" ? "EUR" : "USD";
+  const value = firstFinite([raw?.[currency]]);
+
+  if (!Number.isFinite(value) || !dateMatches(raw?.effective_date, targetDate)) {
+    throw new Error(`BCV Today no tiene ${currency} para ${toIsoDate(targetDate)}.`);
+  }
+
+  return {
+    fuente: "oficial",
+    nombre: key === "eur" ? "Euro" : "Dólar",
+    promedio: value,
+    fecha: raw.effective_date,
+    fechaActualizacion: raw.updated_at || raw.effective_date,
+  };
+}
+
+function historicalPath(key, targetDate) {
+  const currency = key === "eur" ? "euros" : "dolares";
+  return `/historicos/${currency}/oficial/${toApiDate(targetDate)}`;
+}
+
+async function fetchHistoricalCandidate(key, plan, targetDate, signal) {
+  try {
+    const raw = await fetchJson(historicalPath(key, targetDate), signal);
+    const responseDate = raw.fecha || raw.fechaActualizacion;
+    if (!dateMatches(responseDate, targetDate)) {
+      throw new Error(`DolarApi devolvió una fecha distinta a ${toIsoDate(targetDate)}.`);
+    }
+    return normalizeQuote(raw, key, plan, "target-date", targetDate);
+  } catch (dolarApiError) {
+    const raw = await fetchBcvTodayQuote(key, targetDate, signal);
+    return normalizeQuote(raw, key, plan, "latest-bcv", targetDate);
+  }
+}
+
 async function fetchOfficial(key, plan, signal) {
   const livePath = key === "eur" ? "/euros/oficial" : "/dolares/oficial";
 
@@ -284,18 +345,17 @@ async function fetchOfficial(key, plan, signal) {
     return normalizeQuote(raw, key, plan, "live");
   }
 
-  const historicalPath = key === "eur"
-    ? `/historicos/euros/oficial/${toApiDate(plan.effectiveDate)}`
-    : `/historicos/dolares/oficial/${toApiDate(plan.effectiveDate)}`;
-
-  try {
-    const raw = await fetchJson(historicalPath, signal);
-    return normalizeQuote(raw, key, plan, "monday");
-  } catch (error) {
-    // El lunes futuro aún puede no existir el viernes por la tarde o durante el fin de semana.
-    const raw = await fetchJson(livePath, signal);
-    return normalizeQuote(raw, key, plan, "monday-fallback");
+  for (const targetDate of plan.targetDates) {
+    try {
+      return await fetchHistoricalCandidate(key, plan, targetDate, signal);
+    } catch {
+      // Prueba lunes y luego martes: el BCV puede publicar la siguiente tasa
+      // hábil sin crear una entrada independiente para el lunes.
+    }
   }
+
+  const raw = await fetchJson(livePath, signal);
+  return normalizeQuote(raw, key, plan, "monday-fallback");
 }
 
 async function fetchBinance(plan, signal) {
@@ -371,10 +431,12 @@ function renderDatePlan(plan) {
 
   dom.consultedAt.textContent = formatConsultedAt();
   dom.effectiveDateLabel.textContent = plan.usesMondayDate
-    ? `Lunes · ${capitalize(effectiveLabel)}`
+    ? `Tasa BCV · ${capitalize(effectiveLabel)}`
     : capitalize(effectiveLabel);
-  dom.dateRuleNote.textContent = plan.usesMondayDate
-    ? "Dólar y euro BCV buscan el monto del lunes siguiente. Si todavía no se publica, se muestra el último dato disponible."
+  dom.dateRuleNote.textContent = plan.isMonday
+    ? "Si no existe una tasa propia del lunes, dólar y euro BCV toman la tasa oficial más reciente con vigencia hábil."
+    : plan.usesMondayDate
+      ? "Dólar y euro BCV buscan el monto del lunes y luego la siguiente tasa hábil. Si todavía no se publica, se muestra el último dato disponible."
     : `Viernes usa su propio monto hasta las ${fridaySwitchLabel}; después salta al lunes siguiente. Sábado y domingo también toman el lunes.`;
 }
 
@@ -394,6 +456,10 @@ function getQuoteStatus(quote) {
       return "dato actual";
     case "monday":
       return "histórico del lunes";
+    case "target-date":
+      return "tasa oficial por fecha";
+    case "latest-bcv":
+      return "última tasa oficial BCV";
     case "monday-fallback":
       return "respaldo: fecha objetivo aún no publicada";
     case "binance-p2p":
@@ -412,12 +478,16 @@ function capitalize(value) {
 }
 
 function renderQuoteCard(card, valueNode, updatedNode, noteNode, quote, plan, baseClass = "") {
-  card.classList.toggle("is-stale", quote.mode !== "live" && quote.mode !== "monday");
+  card.classList.toggle("is-stale", !["live", "monday", "target-date", "latest-bcv"].includes(quote.mode));
   valueNode.textContent = formatRate(quote.value);
   updatedNode.textContent = formatUpdatedAt(quote.updatedAt);
 
   if (quote.mode === "monday") {
     noteNode.textContent = "Monto del lunes";
+  } else if (quote.mode === "target-date") {
+    noteNode.textContent = "Tasa oficial publicada";
+  } else if (quote.mode === "latest-bcv") {
+    noteNode.textContent = "Última tasa oficial BCV";
   } else if (quote.mode === "monday-fallback") {
     noteNode.textContent = "Último BCV disponible";
   } else if (quote.mode === "local-fallback") {
@@ -555,9 +625,14 @@ async function copyText(text) {
 
 function renderQuotes(quotes, plan) {
   currentQuotes = quotes;
-  currentPlan = plan;
-  renderQuoteCard(dom.usdCard, dom.usdValue, dom.usdUpdated, dom.usdNote, quotes.usd, plan);
-  renderQuoteCard(dom.eurCard, dom.eurValue, dom.eurUpdated, dom.eurNote, quotes.eur, plan);
+  const resolvedDate = quotes.usd?.effectiveDate && quotes.eur?.effectiveDate
+    && quotes.usd.effectiveDate === quotes.eur.effectiveDate
+    ? new Date(quotes.usd.effectiveDate)
+    : plan.effectiveDate;
+  currentPlan = { ...plan, effectiveDate: resolvedDate };
+  renderDatePlan(currentPlan);
+  renderQuoteCard(dom.usdCard, dom.usdValue, dom.usdUpdated, dom.usdNote, quotes.usd, currentPlan);
+  renderQuoteCard(dom.eurCard, dom.eurValue, dom.eurUpdated, dom.eurNote, quotes.eur, currentPlan);
 
   const parallelIsLive = quotes.parallel.mode === "binance-p2p";
   const parallelSourceLabel = getParallelSourceLabel(quotes.parallel);

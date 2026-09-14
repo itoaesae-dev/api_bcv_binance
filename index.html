@@ -59,7 +59,7 @@
                 <strong id="effectiveDateLabel">Cargando…</strong>
               </div>
               <p id="dateRuleNote">
-                El viernes después de las 6:00 p. m. y durante el fin de semana se usa la fecha del lunes.
+                Desde el viernes después de las 6:00 p. m. se consulta lunes y, si hace falta, la siguiente tasa hábil.
               </p>
             </div>
             <p class="data-state" id="dataState" aria-live="polite">
@@ -250,8 +250,9 @@
             <h2>Fin de semana, sin confusiones.</h2>
             <p>
               Viernes conserva su propio monto hasta las 6:00 p. m. Después de
-              esa hora, y durante el fin de semana, dólar y euro BCV buscan la
-              cotización del lunes siguiente.
+              esa hora, durante el fin de semana y al comenzar el lunes, dólar
+              y euro BCV buscan la cotización del lunes y luego la siguiente
+              tasa hábil si no existe una publicación para esa fecha.
             </p>
             <div class="rule-list">
               <div class="rule-row">
@@ -260,7 +261,11 @@
               </div>
               <div class="rule-row">
                 <span>Sábado · domingo</span>
-                <strong>toman lunes</strong>
+                <strong>lunes y siguiente hábil</strong>
+              </div>
+              <div class="rule-row">
+                <span>Lunes sin tasa propia</span>
+                <strong>toma la vigente más reciente</strong>
               </div>
               <div class="rule-row">
                 <span>Binance</span>
@@ -275,6 +280,8 @@
         <span>
           Fuentes públicas:
           <a href="https://dolarapi.com/docs/venezuela/" target="_blank" rel="noreferrer">DolarApi</a>
+          ·
+          <a href="https://bcv.today/api/" target="_blank" rel="noreferrer">BCV Today</a>
           ·
           <a href="https://p2p.binance.com/" target="_blank" rel="noreferrer">Binance P2P</a>
         </span>

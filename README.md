@@ -1,6 +1,6 @@
 # Valor local
 
-Dashboard para consultar el dólar BCV, euro BCV y dólar Binance en Venezuela usando [DolarApi](https://dolarapi.com/docs/venezuela/) y la consulta pública de [Binance P2P](https://p2p.binance.com/).
+Dashboard para consultar el dólar BCV, euro BCV y dólar Binance en Venezuela usando [DolarApi](https://dolarapi.com/docs/venezuela/), [BCV Today](https://bcv.today/api/) como respaldo histórico por fecha y la consulta pública de [Binance P2P](https://p2p.binance.com/).
 
 ## Ejecutar localmente
 
@@ -15,8 +15,8 @@ Luego abre `http://localhost:4173`.
 ## Regla de fechas
 
 - Viernes consulta la fecha actual hasta las 6:00 p. m. (hora de Caracas).
-- Desde las 6:00 p. m. del viernes, y durante sábado y domingo, dólar y euro BCV consultan la fecha del lunes siguiente.
-- Si el lunes todavía no está publicado en la API, se mantiene visible el último valor BCV disponible y se marca como respaldo.
+- Desde las 6:00 p. m. del viernes, durante sábado y domingo, y al comenzar el lunes, dólar y euro BCV consultan la fecha del lunes y luego la siguiente fecha hábil.
+- Las respuestas históricas solo son válidas si su fecha coincide exactamente con la solicitada. Si DolarApi está atrasada, se consulta la publicación más reciente del BCV por fecha como respaldo, sin fijar tasas manuales.
 - Binance consulta el mercado P2P público de `USDT/VES` con `Todos los métodos de pago`, sin monto escrito y mostrando anuncios de comerciantes, igual que la vista de Binance.
 - La tarjeta toma el menor anuncio de compra (`BUY`) y el mayor anuncio de venta (`SELL`) entre los 20 anuncios de comerciantes consultados.
 - El monto principal mostrado es el promedio de ambos precios: `(compra + venta) / 2`.
