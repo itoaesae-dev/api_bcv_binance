@@ -8,28 +8,8 @@ const CACHE_KEY = "valor-local-cache-v1";
 const REFRESH_INTERVAL = 10 * 60 * 1000;
 const REQUEST_TIMEOUT = 12000;
 
-const FALLBACK_QUOTES = {
-  usd: {
-    value: 807.3862,
-    source: "oficial",
-    label: "Dólar",
-    updatedAt: "2026-09-04T00:00:00-04:00",
-  },
-  eur: {
-    value: 938.44920184,
-    source: "oficial",
-    label: "Euro",
-    updatedAt: "2026-09-04T00:00:00-04:00",
-  },
-  parallel: {
-    value: 968.78,
-    source: "binance-p2p",
-    label: "Dólar Binance",
-    buy: 969.46,
-    sell: 968.10,
-    updatedAt: "2026-09-04T15:41:00Z",
-  },
-};
+const HISTORY_LIMIT = 30;
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 const dom = {
   refreshButton: document.querySelector("#refreshButton"),
@@ -72,12 +52,20 @@ const dom = {
   p2pExplanation: document.querySelector("#p2pExplanation"),
   copyQuoteButton: document.querySelector("#copyQuoteButton"),
   shareQuoteButton: document.querySelector("#shareQuoteButton"),
+  copyResultButton: document.querySelector("#copyResultButton"),
+  trendPeriod: document.querySelector("#trendPeriod"),
+  trendRangeButtons: document.querySelectorAll("[data-range]"),
 };
 
 let activeController = null;
 let toastTimeout = null;
 let currentQuotes = null;
 let currentPlan = null;
+let historyItems = [];
+let trendRange = 7;
+let lastCalculatorText = "";
+let lastLoadAt = 0;
+let refreshTimer = null;
 
 function getCaracasDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -171,14 +159,6 @@ function formatLongDate(date) {
   }).format(date);
 }
 
-function formatShortDate(date) {
-  return new Intl.DateTimeFormat("es-VE", {
-    timeZone: "UTC",
-    day: "2-digit",
-    month: "short",
-  }).format(date);
-}
-
 function formatRate(value) {
   if (!Number.isFinite(value)) return "—";
   return new Intl.NumberFormat("es-VE", {
@@ -196,8 +176,26 @@ function formatPercent(value) {
   }).format(value)}%`;
 }
 
+// "28 dic": día y mes corto sin el punto ni el guion que agrega es-VE.
+function formatDayMonth(date) {
+  const parts = new Intl.DateTimeFormat("es-VE", {
+    timeZone: "UTC",
+    day: "2-digit",
+    month: "short",
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === "day")?.value ?? "";
+  const month = (parts.find((part) => part.type === "month")?.value ?? "").replace(/\.$/, "");
+  return `${day} ${month}`.trim();
+}
+
 function formatUpdatedAt(value) {
   if (!value) return "Sin fecha";
+  // Una fecha solo-día ("2026-12-28") es un día calendario, no medianoche UTC:
+  // convertirla a Caracas la mostraba como el día anterior a las 8:00 p. m.
+  if (DATE_ONLY_PATTERN.test(String(value).trim())) {
+    const dateOnly = new Date(`${String(value).trim()}T00:00:00Z`);
+    return Number.isNaN(dateOnly.getTime()) ? "Sin fecha" : formatDayMonth(dateOnly);
+  }
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return "Sin fecha";
 
@@ -273,11 +271,11 @@ function normalizeQuote(raw, key, plan, mode = "live", effectiveDate = plan.effe
   };
 }
 
-async function fetchJsonFrom(base, path, signal) {
+async function fetchJsonFrom(base, path, signal, cacheMode = "no-store") {
   const response = await fetch(`${base}${path}`, {
     method: "GET",
     headers: { Accept: "application/json" },
-    cache: "no-store",
+    cache: cacheMode,
     signal,
   });
 
@@ -292,8 +290,8 @@ async function fetchJson(path, signal) {
   return fetchJsonFrom(API_BASE, path, signal);
 }
 
-async function fetchLocalJson(path, signal) {
-  return fetchJsonFrom("", path, signal);
+async function fetchLocalJson(path, signal, cacheMode) {
+  return fetchJsonFrom("", path, signal, cacheMode);
 }
 
 async function fetchBcvTodayQuote(key, targetDate, signal) {
@@ -358,9 +356,13 @@ async function fetchOfficial(key, plan, signal) {
   return normalizeQuote(raw, key, plan, "monday-fallback");
 }
 
-async function fetchBinance(plan, signal) {
+async function fetchBinance(plan, signal, forceRefresh = false) {
   try {
-    const raw = await fetchLocalJson(`/api/binance?refresh=${Date.now()}`, signal);
+    // Carga automática: respeta el caché de 60 s del CDN. Clic manual: una
+    // clave de caché nueva (?refresh=…) obliga a consultar Binance ahora.
+    const raw = forceRefresh
+      ? await fetchLocalJson(`/api/binance?refresh=${Date.now()}`, signal, "no-store")
+      : await fetchLocalJson("/api/binance", signal, "default");
     const mode = raw.fuente === "binance-p2p" ? "binance-p2p" : "parallel-fallback";
     return normalizeQuote(raw, "parallel", plan, mode);
   } catch (error) {
@@ -390,9 +392,21 @@ function writeCache(snapshot) {
 
 function fallbackQuote(key, plan, cached) {
   const cachedQuote = cached?.quotes?.[key];
-  const source = Number.isFinite(Number(cachedQuote?.value))
-    ? cachedQuote
-    : FALLBACK_QUOTES[key];
+  if (!Number.isFinite(Number(cachedQuote?.value))) {
+    // Sin caché previo no se inventa una tasa: la tarjeta queda "No disponible".
+    return {
+      key,
+      value: null,
+      source: null,
+      label: key === "parallel" ? "Dólar Binance" : key === "eur" ? "Euro" : "Dólar",
+      updatedAt: null,
+      buy: null,
+      sell: null,
+      effectiveDate: plan.effectiveDate.toISOString(),
+      mode: "unavailable",
+    };
+  }
+  const source = cachedQuote;
   return {
     key,
     value: Number(source.value),
@@ -417,7 +431,7 @@ async function loadHistory(signal) {
     }))
     .filter((item) => Number.isFinite(item.value) && item.date)
     .sort((a, b) => new Date(a.date) - new Date(b.date))
-    .slice(-7);
+    .slice(-HISTORY_LIMIT);
 }
 
 function setLoadingState(isLoading) {
@@ -443,6 +457,7 @@ function renderDatePlan(plan) {
 function getParallelSourceLabel(quote) {
   if (quote?.mode === "binance-p2p") return "Binance P2P";
   if (quote?.mode === "parallel-fallback") return "Respaldo de DolarApi";
+  if (quote?.mode === "unavailable") return "No disponible";
   return "Respaldo local";
 }
 
@@ -468,6 +483,8 @@ function getQuoteStatus(quote) {
       return "respaldo de DolarApi";
     case "local-fallback":
       return "respaldo local";
+    case "unavailable":
+      return "no disponible";
     default:
       return "estado no disponible";
   }
@@ -492,9 +509,18 @@ function renderQuoteCard(card, valueNode, updatedNode, noteNode, quote, plan, ba
     noteNode.textContent = "Último BCV disponible";
   } else if (quote.mode === "local-fallback") {
     noteNode.textContent = "Respaldo local";
+  } else if (quote.mode === "unavailable") {
+    noteNode.textContent = "No disponible";
   } else {
     noteNode.textContent = baseClass || "Promedio BCV";
   }
+}
+
+function setCalculatorOutput(result, source, copyText = "") {
+  dom.calculatorResult.textContent = result;
+  dom.calculatorSource.textContent = source;
+  lastCalculatorText = copyText;
+  dom.copyResultButton.disabled = !copyText;
 }
 
 function renderCalculator() {
@@ -504,73 +530,65 @@ function renderCalculator() {
   const quotes = currentQuotes;
 
   if (!amountText || !Number.isFinite(amount) || amount < 0) {
-    dom.calculatorResult.textContent = "Ingresa un monto válido para calcular.";
-    dom.calculatorSource.textContent = "Fuente: esperando un monto y cotizaciones disponibles.";
+    setCalculatorOutput("Ingresa un monto válido para calcular.", "Fuente: esperando un monto y cotizaciones disponibles.");
     return;
   }
   if (!quotes) {
-    dom.calculatorResult.textContent = "Las cotizaciones todavía están cargando.";
-    dom.calculatorSource.textContent = "Fuente: esperando cotizaciones.";
+    setCalculatorOutput("Las cotizaciones todavía están cargando.", "Fuente: esperando cotizaciones.");
     return;
   }
 
-  const usdBcv = Number.isFinite(quotes.usd?.value) ? quotes.usd.value : null;
-  const eurBcv = Number.isFinite(quotes.eur?.value) ? quotes.eur.value : null;
-  const binance = Number.isFinite(quotes.parallel?.value) ? quotes.parallel.value : null;
+  const positive = (value) => (Number.isFinite(value) && value > 0 ? value : null);
+  const binanceIsLive = quotes.parallel?.mode === "binance-p2p";
+  // Cada moneda con su tasa en Bs. El paralelo de respaldo solo sirve como
+  // destino (referencia), nunca como origen: no es una cotización USDT real.
+  const currencies = [
+    { key: "bs", label: "Bs.", rate: 1, source: null },
+    { key: "usd", label: "USD BCV", rate: positive(quotes.usd?.value), source: "dólar BCV" },
+    {
+      key: "usdt",
+      label: getParallelCalculatorLabel(quotes.parallel),
+      rate: positive(quotes.parallel?.value),
+      source: getParallelSourceLabel(quotes.parallel),
+    },
+    { key: "eur", label: "EUR BCV", rate: positive(quotes.eur?.value), source: "euro BCV" },
+  ];
+  const origin = currencies.find((item) => item.key === currency);
 
-  if (currency === "bs") {
-    const results = [];
-    if (usdBcv > 0) results.push(`USD BCV: ${formatRate(amount / usdBcv)}`);
-    if (binance > 0) results.push(`${getParallelCalculatorLabel(quotes.parallel)}: ${formatRate(amount / binance)}`);
-    if (eurBcv > 0) results.push(`EUR BCV: ${formatRate(amount / eurBcv)}`);
-    dom.calculatorResult.textContent = results.length
-      ? `Bs. ${formatRate(amount)} equivalen a ${results.join(" · ")}.`
-      : "No hay cotizaciones válidas para convertir este monto.";
-    const sources = [
-      usdBcv > 0 ? "dólar BCV" : null,
-      binance > 0 ? getParallelSourceLabel(quotes.parallel) : null,
-      eurBcv > 0 ? "euro BCV" : null,
-    ].filter(Boolean);
-    const fallbackNotice = quotes.parallel.mode === "binance-p2p"
-      ? ""
-      : " Binance no está disponible; la tarjeta muestra un respaldo.";
-    dom.calculatorSource.textContent = sources.length
-      ? `Fuentes usadas: ${sources.join(", ")}.${fallbackNotice}`
-      : "Fuente no disponible: faltan cotizaciones válidas.";
-    return;
-  }
-
-  const binanceIsLive = quotes.parallel.mode === "binance-p2p";
-  const rate = currency === "usd"
-    ? usdBcv
-    : currency === "eur"
-      ? eurBcv
-      : binanceIsLive
-        ? binance
-        : null;
-  const label = currency === "usd"
-    ? "USD BCV"
-    : currency === "eur"
-      ? "EUR BCV"
-      : quotes.parallel.mode === "binance-p2p"
-        ? "USDT Binance P2P"
-        : "Paralelo (respaldo)";
-  const source = currency === "usd"
-    ? "dólar BCV"
-    : currency === "eur"
-      ? "euro BCV"
-      : getParallelSourceLabel(quotes.parallel);
   if (currency === "usdt" && !binanceIsLive) {
-    dom.calculatorResult.textContent = "USDT Binance P2P no está disponible para convertir ahora.";
-    dom.calculatorSource.textContent = `${getParallelSourceLabel(quotes.parallel)}: la tarjeta muestra un valor separado como referencia.`;
+    setCalculatorOutput(
+      "USDT Binance P2P no está disponible para convertir ahora.",
+      `${getParallelSourceLabel(quotes.parallel)}: la tarjeta muestra un valor separado como referencia.`,
+    );
     return;
   }
-  dom.calculatorResult.textContent = rate > 0
-    ? `${formatRate(amount)} ${label} = Bs. ${formatRate(amount * rate)}.`
-    : `No hay una cotización válida para ${label}.`;
-  dom.calculatorSource.textContent = rate > 0
-    ? `Fuente usada: ${source}.`
-    : `Fuente no disponible: ${source}.`;
+  if (!origin?.rate) {
+    setCalculatorOutput(`No hay una cotización válida para ${origin?.label ?? "esa moneda"}.`, "Fuente no disponible.");
+    return;
+  }
+
+  const amountInBs = amount * origin.rate;
+  const targets = currencies.filter((item) => item.key !== origin.key && item.rate);
+  if (!targets.length) {
+    setCalculatorOutput("No hay cotizaciones válidas para convertir este monto.", "Fuente no disponible: faltan cotizaciones válidas.");
+    return;
+  }
+
+  const formatAmount = (item, value) => (item.key === "bs" ? `Bs. ${formatRate(value)}` : `${formatRate(value)} ${item.label}`);
+  const lines = targets.map((item) => formatAmount(item, amountInBs / item.rate));
+  const originText = formatAmount(origin, amount);
+  const sources = currencies
+    .filter((item) => item.source && item.rate && (item.key === origin.key || targets.includes(item)))
+    .map((item) => item.source);
+  const fallbackNotice = binanceIsLive ? "" : " Binance no está disponible; el paralelo es solo referencia.";
+
+  dom.calculatorResult.replaceChildren(
+    Object.assign(document.createElement("span"), { className: "calculator-origin", textContent: `${originText} =` }),
+    ...lines.map((line) => Object.assign(document.createElement("span"), { className: "calculator-line", textContent: line })),
+  );
+  dom.calculatorSource.textContent = `Fuentes usadas: ${[...new Set(sources)].join(", ")}.${fallbackNotice}`;
+  lastCalculatorText = [`${originText} equivalen a:`, ...lines.map((line) => `• ${line}`), `Consulta: ${formatConsultedAt()}`].join("\n");
+  dom.copyResultButton.disabled = false;
 }
 
 function buildQuoteText() {
@@ -707,7 +725,10 @@ function renderSparkline(container, items) {
   `;
 }
 
-function renderTrend(items, currentValue) {
+function renderTrend(allItems, currentValue) {
+  const items = allItems.slice(-trendRange);
+  const periodLabel = `${trendRange} días · BCV`;
+  dom.trendPeriod.textContent = periodLabel;
   if (!items.length) {
     dom.trendChart.innerHTML = '<div class="chart-empty">La serie histórica no está disponible.</div>';
     dom.trendStart.textContent = "Sin histórico";
@@ -720,29 +741,87 @@ function renderTrend(items, currentValue) {
   const line = createChartPath(points);
   const area = `${line} L${points.at(-1).x.toFixed(2)},${bottom} L${points[0].x.toFixed(2)},${bottom} Z`;
   const gridY = [22, 66, 110, 151];
+  // Con 30 días se rotulan ~6 fechas para que no se encimen.
+  const labelStep = Math.max(1, Math.ceil(items.length / 7));
   const labels = items.map((item, index) => {
-    return `<text x="${points[index].x.toFixed(2)}" y="166" text-anchor="${index === 0 ? "start" : index === items.length - 1 ? "end" : "middle"}" class="chart-label">${formatShortDate(new Date(item.date))}</text>`;
+    const isLast = index === items.length - 1;
+    if (!isLast && index % labelStep !== 0) return "";
+    if (!isLast && items.length - 1 - index < labelStep / 2) return "";
+    return `<text x="${points[index].x.toFixed(2)}" y="166" text-anchor="${index === 0 ? "start" : isLast ? "end" : "middle"}" class="chart-label">${formatDayMonth(new Date(item.date))}</text>`;
   }).join("");
-  const circles = points.map((point, index) => `<circle cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="${index === points.length - 1 ? 4.5 : 2.5}" class="chart-point"></circle>`).join("");
+  const pointRadius = items.length > 10 ? 1.8 : 2.5;
+  const circles = points.map((point, index) => `<circle cx="${point.x.toFixed(2)}" cy="${point.y.toFixed(2)}" r="${index === points.length - 1 ? 4.5 : pointRadius}" class="chart-point"></circle>`).join("");
 
   dom.trendChart.innerHTML = `
-    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Evolución del dólar BCV en los últimos siete días">
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Evolución del dólar BCV en los últimos ${items.length} días">
       ${gridY.map((y) => `<line x1="8" y1="${y}" x2="612" y2="${y}" class="chart-grid"></line>`).join("")}
       <path d="${area}" class="chart-area"></path>
       <path d="${line}" class="chart-line"></path>
       ${circles}
       ${labels}
+      <line class="chart-cursor" x1="0" y1="16" x2="0" y2="${bottom}" visibility="hidden"></line>
+      <circle class="chart-focus" r="5.5" cx="0" cy="0" visibility="hidden"></circle>
       <text x="612" y="13" text-anchor="end" class="chart-scale">máx. ${formatRate(max)}</text>
       <text x="8" y="13" text-anchor="start" class="chart-scale">mín. ${formatRate(min)}</text>
+      <rect class="chart-hit" x="0" y="0" width="${width}" height="${height}" fill="transparent"></rect>
     </svg>
+    <div class="chart-tooltip" role="status" hidden></div>
   `;
+  attachTrendTooltip(items, points, width);
 
-  dom.trendStart.textContent = formatShortDate(new Date(items[0].date));
+  dom.trendStart.textContent = formatDayMonth(new Date(items[0].date));
   dom.trendLatest.textContent = `Bs. ${formatRate(items.at(-1).value)}`;
-  dom.trendEnd.textContent = formatShortDate(new Date(items.at(-1).date));
+  dom.trendEnd.textContent = formatDayMonth(new Date(items.at(-1).date));
 }
 
-async function loadDashboard() {
+function attachTrendTooltip(items, points, width) {
+  const svg = dom.trendChart.querySelector("svg");
+  const tooltip = dom.trendChart.querySelector(".chart-tooltip");
+  const cursor = svg.querySelector(".chart-cursor");
+  const focus = svg.querySelector(".chart-focus");
+
+  const show = (event) => {
+    const box = svg.getBoundingClientRect();
+    if (!box.width) return;
+    const x = ((event.clientX - box.left) / box.width) * width;
+    let index = 0;
+    points.forEach((point, i) => {
+      if (Math.abs(point.x - x) < Math.abs(points[index].x - x)) index = i;
+    });
+    const point = points[index];
+    cursor.setAttribute("x1", point.x);
+    cursor.setAttribute("x2", point.x);
+    focus.setAttribute("cx", point.x);
+    focus.setAttribute("cy", point.y);
+    cursor.setAttribute("visibility", "visible");
+    focus.setAttribute("visibility", "visible");
+    tooltip.textContent = `${formatDayMonth(new Date(items[index].date))} · Bs. ${formatRate(items[index].value)}`;
+    tooltip.hidden = false;
+    const chartBox = dom.trendChart.getBoundingClientRect();
+    const left = box.left - chartBox.left + (point.x / width) * box.width;
+    tooltip.style.left = `${Math.min(Math.max(left, 60), chartBox.width - 60)}px`;
+    tooltip.style.top = `${box.top - chartBox.top + (point.y / 170) * box.height}px`;
+  };
+  const hide = () => {
+    tooltip.hidden = true;
+    cursor.setAttribute("visibility", "hidden");
+    focus.setAttribute("visibility", "hidden");
+  };
+
+  svg.addEventListener("pointermove", show);
+  svg.addEventListener("pointerdown", show);
+  svg.addEventListener("pointerleave", hide);
+}
+
+function setTrendRange(range) {
+  trendRange = range;
+  dom.trendRangeButtons.forEach((button) => {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.range) === range));
+  });
+  renderTrend(historyItems, currentQuotes?.usd?.value);
+}
+
+async function loadDashboard({ forceRefresh = false } = {}) {
   const plan = getDatePlan();
   const cached = readCache();
   const controller = new AbortController();
@@ -755,10 +834,19 @@ async function loadDashboard() {
   dom.dataState.textContent = "Consultando DolarApi…";
   dom.footerMessage.textContent = "Actualización automática activa";
 
+  lastLoadAt = Date.now();
+  // El histórico viaja en paralelo con las cotizaciones y se pinta al llegar.
+  const historyRequest = loadHistory(controller.signal)
+    .then((history) => {
+      historyItems = history;
+      return history;
+    });
+  historyRequest.catch(() => {});
+
   const quoteRequests = [
     fetchOfficial("usd", plan, controller.signal),
     fetchOfficial("eur", plan, controller.signal),
-    fetchBinance(plan, controller.signal),
+    fetchBinance(plan, controller.signal, forceRefresh),
   ];
 
   const [usdResult, eurResult, parallelResult] = await Promise.allSettled(quoteRequests);
@@ -781,10 +869,11 @@ async function loadDashboard() {
   renderSparkline(dom.usdSparkline, []);
 
   try {
-    const history = await loadHistory(controller.signal);
+    const history = await historyRequest;
     renderTrend(history, quotes.usd.value);
     renderSparkline(dom.usdSparkline, history.slice(-7));
   } catch {
+    historyItems = [];
     renderTrend([], quotes.usd.value);
   }
 
@@ -801,13 +890,18 @@ async function loadDashboard() {
     : "Revisa tu conexión y vuelve a actualizar";
   if (!allLive) showToast("Se mantuvo el último dato disponible mientras vuelve la conexión.");
 
-  writeCache({ savedAt: new Date().toISOString(), quotes });
+  // Solo se guardan cotizaciones reales; los huecos conservan el caché previo.
+  const cachedQuotes = { ...(cached?.quotes || {}) };
+  for (const [key, quote] of Object.entries(quotes)) {
+    if (Number.isFinite(quote.value) && quote.mode !== "unavailable") cachedQuotes[key] = quote;
+  }
+  writeCache({ savedAt: new Date().toISOString(), quotes: cachedQuotes });
   clearTimeout(timeout);
   setLoadingState(false);
 }
 
 dom.refreshButton.addEventListener("click", () => {
-  loadDashboard().catch(() => {
+  loadDashboard({ forceRefresh: true }).catch(() => {
     dom.dataState.textContent = "No se pudo actualizar. Intenta de nuevo.";
     setLoadingState(false);
   });
@@ -815,6 +909,14 @@ dom.refreshButton.addEventListener("click", () => {
 
 dom.calculatorAmount.addEventListener("input", renderCalculator);
 dom.calculatorCurrency.addEventListener("change", renderCalculator);
+dom.copyResultButton.addEventListener("click", async () => {
+  if (!lastCalculatorText) return;
+  const copied = await copyText(lastCalculatorText);
+  showToast(copied ? "Resultado copiado." : "No se pudo copiar el resultado.");
+});
+dom.trendRangeButtons.forEach((button) => {
+  button.addEventListener("click", () => setTrendRange(Number(button.dataset.range)));
+});
 dom.copyQuoteButton.addEventListener("click", async () => {
   const copied = await copyText(buildQuoteText());
   showToast(copied ? "Cotización copiada." : "No se pudo copiar la cotización.");
@@ -850,4 +952,35 @@ loadDashboard().catch(() => {
   setLoadingState(false);
 });
 
-setInterval(() => loadDashboard().catch(() => {}), REFRESH_INTERVAL);
+function stopAutoRefresh() {
+  clearInterval(refreshTimer);
+  refreshTimer = null;
+}
+
+function startAutoRefresh() {
+  stopAutoRefresh();
+  refreshTimer = setInterval(() => {
+    if (!document.hidden) loadDashboard().catch(() => {});
+  }, REFRESH_INTERVAL);
+}
+
+// Pestaña oculta: no se consulta nada. Al volver se refresca si el último
+// dato tiene 10 min o más y se reanuda el intervalo.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    stopAutoRefresh();
+    return;
+  }
+  if (Date.now() - lastLoadAt >= REFRESH_INTERVAL) loadDashboard().catch(() => {});
+  startAutoRefresh();
+});
+
+if (!document.hidden) startAutoRefresh();
+
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {
+      // Sin service worker la app funciona igual, solo sin modo instalable/offline.
+    });
+  });
+}

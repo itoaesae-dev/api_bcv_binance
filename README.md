@@ -22,7 +22,7 @@ Luego abre `http://localhost:4173`.
 - El monto principal mostrado es el promedio de ambos precios: `(compra + venta) / 2`.
 - Si Binance P2P no responde, se usa DolarApi como respaldo y se indica en pantalla.
 
-La app refresca al cargar, con el botón `Actualizar` y automáticamente cada 10 minutos. Cada consulta Binance lleva un identificador único y el endpoint responde sin caché, por lo que el botón solicita datos nuevos de inmediato.
+La app refresca al cargar, con el botón `Actualizar` y automáticamente cada 10 minutos (pausado con la pestaña oculta; al volver refresca si pasaron 10 min). `/api/binance` responde con `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`: la carga automática comparte ese caché de 60 s y el botón `Actualizar` usa `?refresh=…` para pedir un dato nuevo de inmediato. `manifest.json` y `sw.js` la hacen instalable (PWA); el service worker nunca cachea `/api/*` ni las APIs externas.
 
 ## Publicar en Vercel
 

@@ -1393,3 +1393,93 @@ a.source-tag {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Calculadora cruzada, tooltip del gráfico y rango 7d/30d */
+.calculator-result .calculator-origin,
+.calculator-result .calculator-line {
+  display: block;
+}
+
+.calculator-result .calculator-origin {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.calculator-copy {
+  margin-top: 10px;
+}
+
+.calculator-copy:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.trend-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.range-toggle {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--paper-deep);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.range-toggle button {
+  min-height: 28px;
+  padding: 0 10px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.range-toggle button[aria-pressed="true"] {
+  color: var(--paper-warm);
+  background: var(--ink);
+}
+
+.chart-hit {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.chart-cursor {
+  stroke: var(--ink);
+  stroke-dasharray: 2 4;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.chart-focus {
+  fill: var(--coral);
+  stroke: var(--ink);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.chart-tooltip {
+  position: absolute;
+  z-index: 2;
+  padding: 5px 9px;
+  color: var(--paper-warm);
+  background: var(--ink);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 10px));
+}
+
+.chart-tooltip[hidden] {
+  display: none;
+}

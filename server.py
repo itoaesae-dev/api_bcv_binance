@@ -21,6 +21,8 @@ USER_AGENT = (
     "Chrome/128.0 Safari/537.36"
 )
 REQUEST_TIMEOUT = 8
+# Igual que api/binance.js (Vercel): CDN 60 s + stale-while-revalidate 5 min.
+BINANCE_CACHE_CONTROL = "public, s-maxage=60, stale-while-revalidate=300"
 
 
 def parse_number(value: Any) -> float | None:
@@ -135,7 +137,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
     def handle_binance(self) -> None:
         try:
-            self.send_json(200, fetch_binance_p2p())
+            self.send_json(200, fetch_binance_p2p(), BINANCE_CACHE_CONTROL)
         except Exception as error:  # pragma: no cover - network-dependent path
             print(f"[binance-p2p] {error}")
             self.send_json(
@@ -146,12 +148,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 },
             )
 
-    def send_json(self, status: int, payload: dict[str, Any]) -> None:
+    def send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        cache_control: str = "no-store",
+    ) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(body)
 

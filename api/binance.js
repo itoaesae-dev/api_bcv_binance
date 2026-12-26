@@ -3,6 +3,7 @@ const BINANCE_P2P_URL =
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128.0 Safari/537.36";
 const REQUEST_TIMEOUT = 8000;
+const CACHE_CONTROL = "public, s-maxage=60, stale-while-revalidate=300";
 
 function parseNumber(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -121,12 +122,14 @@ module.exports = async function handler(req, res) {
 
   try {
     const payload = await fetchBinanceP2P();
-    res.setHeader("Cache-Control", "no-store, no-cache, max-age=0, must-revalidate");
-    res.setHeader("CDN-Cache-Control", "no-store");
-    res.setHeader("Vercel-CDN-Cache-Control", "no-store");
+    // El CDN de Vercel comparte la respuesta 60 s y la sirve vieja hasta 5 min
+    // mientras revalida en segundo plano. El botón manual usa ?refresh=… (otra
+    // clave de caché) para forzar un dato nuevo.
+    res.setHeader("Cache-Control", CACHE_CONTROL);
     return res.status(200).json(payload);
   } catch (error) {
     console.error("[binance-p2p]", error);
+    res.setHeader("Cache-Control", "no-store");
     return res.status(502).json({
       error: true,
       message: "Binance P2P no está disponible en este momento.",
@@ -135,3 +138,4 @@ module.exports = async function handler(req, res) {
 };
 
 module.exports.parseBinanceQuote = fetchBestAdPrice;
+module.exports.CACHE_CONTROL = CACHE_CONTROL;

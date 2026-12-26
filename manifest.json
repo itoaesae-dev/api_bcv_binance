@@ -1,0 +1,19 @@
+{
+  "name": "Valor local · Cotización en Venezuela",
+  "short_name": "Valor local",
+  "description": "Dólar BCV, euro BCV y dólar Binance en bolívares.",
+  "lang": "es-VE",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fffdf7",
+  "theme_color": "#18233d",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

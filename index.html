@@ -10,6 +10,8 @@
     />
     <title>Valor local · Cotización en Venezuela</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="manifest.json" />
+    <link rel="apple-touch-icon" href="favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -207,6 +209,7 @@
                 <span class="calculator-output-label">Resultado</span>
                 <div class="calculator-result" id="calculatorResult" aria-live="polite">Ingresa un monto para calcular.</div>
                 <p class="calculator-source" id="calculatorSource">Fuente: esperando cotizaciones.</p>
+                <button class="secondary-button calculator-copy" id="copyResultButton" type="button" disabled>Copiar resultado</button>
               </div>
             </div>
 
@@ -226,7 +229,13 @@
                 <p class="section-kicker">Contexto rápido</p>
                 <h2>El pulso de los últimos días</h2>
               </div>
-              <span class="panel-period">7 días · BCV</span>
+              <div class="trend-controls">
+                <div class="range-toggle" role="group" aria-label="Rango del gráfico">
+                  <button type="button" data-range="7" aria-pressed="true">7d</button>
+                  <button type="button" data-range="30" aria-pressed="false">30d</button>
+                </div>
+                <span class="panel-period" id="trendPeriod">7 días · BCV</span>
+              </div>
             </div>
             <div class="trend-chart" id="trendChart">
               <div class="chart-loading">Cargando serie histórica…</div>
