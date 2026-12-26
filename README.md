@@ -10,7 +10,7 @@ Desde esta carpeta:
 python3 server.py
 ```
 
-Luego abre `http://localhost:4173`.
+Luego abre `http://127.0.0.1:4173` (escucha solo en esta máquina; usa `HOST=0.0.0.0 python3 server.py` para abrirla desde el teléfono).
 
 ## Regla de fechas
 
@@ -22,7 +22,7 @@ Luego abre `http://localhost:4173`.
 - El monto principal mostrado es el promedio de ambos precios: `(compra + venta) / 2`.
 - Si Binance P2P no responde, se usa DolarApi como respaldo y se indica en pantalla.
 
-La app refresca al cargar, con el botón `Actualizar` y automáticamente cada 10 minutos (pausado con la pestaña oculta; al volver refresca si pasaron 10 min). `/api/binance` responde con `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`: la carga automática comparte ese caché de 60 s y el botón `Actualizar` usa `?refresh=…` para pedir un dato nuevo de inmediato. `manifest.json` y `sw.js` la hacen instalable (PWA); el service worker nunca cachea `/api/*` ni las APIs externas.
+La app refresca al cargar, con el botón `Actualizar` y automáticamente cada 10 minutos (pausado con la pestaña oculta; al volver refresca si pasaron 10 min). `/api/binance` responde con `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`: la app siempre pide la misma URL (sin parámetros) y comparte ese caché de 60 s; la función ignora la query y reutiliza el último dato 60 s. `manifest.json` y `sw.js` la hacen instalable (PWA); el service worker nunca cachea `/api/*` ni las APIs externas.
 
 ## Publicar en Vercel
 

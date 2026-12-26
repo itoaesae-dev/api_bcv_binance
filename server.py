@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
-PORT = 4173
+PORT = int(os.environ.get("PORT", "4173"))
+# Solo esta máquina por defecto; HOST=0.0.0.0 para probar desde el teléfono.
+HOST = os.environ.get("HOST", "127.0.0.1")
 BINANCE_P2P_URL = (
     "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
 )
@@ -107,8 +112,11 @@ def fetch_binance_p2p() -> dict[str, Any]:
             trade_type,
         )
 
-    compra = fetch_side("BUY")
-    venta = fetch_side("SELL")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        buy_future = pool.submit(fetch_side, "BUY")
+        sell_future = pool.submit(fetch_side, "SELL")
+        compra = buy_future.result()
+        venta = sell_future.result()
     return {
         "moneda": "USD",
         "fuente": "binance-p2p",
@@ -129,11 +137,30 @@ class DashboardHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def is_blocked(self) -> bool:
+        """No servir el repo: rutas ocultas (.git, .env…), código .py ni api/."""
+        path = unquote(self.path.split("?", 1)[0].split("#", 1)[0]).replace("\\", "/")
+        parts = [part for part in path.split("/") if part]
+        return (
+            any(part.startswith(".") for part in parts)
+            or path.endswith(".py")
+            or (bool(parts) and parts[0] in {"api", "__pycache__"})
+        )
+
     def do_GET(self) -> None:  # noqa: N802 - standard library handler API
         if self.path.split("?", 1)[0] == "/api/binance":
             self.handle_binance()
             return
+        if self.is_blocked():
+            self.send_error(404, "No encontrado")
+            return
         super().do_GET()
+
+    def do_HEAD(self) -> None:  # noqa: N802 - standard library handler API
+        if self.is_blocked() or self.path.split("?", 1)[0] == "/api/binance":
+            self.send_error(404, "No encontrado")
+            return
+        super().do_HEAD()
 
     def handle_binance(self) -> None:
         try:
@@ -164,8 +191,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
 
 def main() -> None:
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), DashboardHandler)
-    print(f"Valor local disponible en http://localhost:{PORT}")
+    server = ThreadingHTTPServer((HOST, PORT), DashboardHandler)
+    print(f"Valor local disponible en http://{HOST}:{PORT}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

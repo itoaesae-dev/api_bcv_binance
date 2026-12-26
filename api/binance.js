@@ -114,17 +114,39 @@ async function fetchBinanceP2P() {
   };
 }
 
+// Memo por instancia: aunque alguien llame con ?x=<único> para saltarse el
+// CDN, la función reutiliza el último dato de Binance durante 60 s en vez de
+// consultar Binance otra vez. Los parámetros de la URL se ignoran.
+const MEMO_TTL = 60 * 1000;
+let memo = null;
+let inflight = null;
+
+async function getQuote() {
+  if (memo && Date.now() - memo.at < MEMO_TTL) return memo.payload;
+  if (!inflight) {
+    inflight = fetchBinanceP2P()
+      .then((payload) => {
+        memo = { at: Date.now(), payload };
+        return payload;
+      })
+      .finally(() => {
+        inflight = null;
+      });
+  }
+  return inflight;
+}
+
 module.exports = async function handler(req, res) {
-  if (req.method && req.method !== "GET") {
-    res.setHeader("Allow", "GET");
+  if (req.method && req.method !== "GET" && req.method !== "HEAD") {
+    res.setHeader("Allow", "GET, HEAD");
+    res.setHeader("Cache-Control", "no-store");
     return res.status(405).json({ error: true, message: "Método no permitido." });
   }
 
   try {
-    const payload = await fetchBinanceP2P();
+    const payload = await getQuote();
     // El CDN de Vercel comparte la respuesta 60 s y la sirve vieja hasta 5 min
-    // mientras revalida en segundo plano. El botón manual usa ?refresh=… (otra
-    // clave de caché) para forzar un dato nuevo.
+    // mientras revalida en segundo plano. La app siempre pide /api/binance.
     res.setHeader("Cache-Control", CACHE_CONTROL);
     return res.status(200).json(payload);
   } catch (error) {

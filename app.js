@@ -67,6 +67,7 @@ let trendRange = 7;
 let lastCalculatorText = "";
 let lastLoadAt = 0;
 let refreshTimer = null;
+let hideTrendTooltip = () => {};
 
 function getCaracasDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -357,13 +358,11 @@ async function fetchOfficial(key, plan, signal) {
   return normalizeQuote(raw, key, plan, "monday-fallback");
 }
 
-async function fetchBinance(plan, signal, forceRefresh = false) {
+async function fetchBinance(plan, signal) {
   try {
-    // Carga automática: respeta el caché de 60 s del CDN. Clic manual: una
-    // clave de caché nueva (?refresh=…) obliga a consultar Binance ahora.
-    const raw = forceRefresh
-      ? await fetchLocalJson(`/api/binance?refresh=${Date.now()}`, signal, "no-store")
-      : await fetchLocalJson("/api/binance", signal, "default");
+    // Siempre la misma URL: el CDN la comparte 60 s (dato suficientemente
+    // fresco) y no se crean claves de caché nuevas con parámetros únicos.
+    const raw = await fetchLocalJson("/api/binance", signal, "no-store");
     const mode = raw.fuente === "binance-p2p" ? "binance-p2p" : "parallel-fallback";
     return normalizeQuote(raw, "parallel", plan, mode);
   } catch (error) {
@@ -393,7 +392,8 @@ function writeCache(snapshot) {
 
 function fallbackQuote(key, plan, cached) {
   const cachedQuote = cached?.quotes?.[key];
-  if (!Number.isFinite(Number(cachedQuote?.value))) {
+  const cachedValue = firstFinite([cachedQuote?.value]);
+  if (!(cachedValue > 0)) {
     // Sin caché previo no se inventa una tasa: la tarjeta queda "No disponible".
     return {
       key,
@@ -410,7 +410,7 @@ function fallbackQuote(key, plan, cached) {
   const source = cachedQuote;
   return {
     key,
-    value: Number(source.value),
+    value: cachedValue,
     source: source.source,
     label: source.label,
     updatedAt: source.updatedAt,
@@ -430,7 +430,12 @@ async function loadHistory(signal) {
       value: pickValue(item),
       date: item.fecha || item.fechaActualizacion || null,
     }))
-    .filter((item) => Number.isFinite(item.value) && item.date)
+    .filter((item) => (
+      Number.isFinite(item.value)
+      && item.value > 0
+      && item.date
+      && !Number.isNaN(new Date(item.date).getTime())
+    ))
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .slice(-HISTORY_LIMIT);
 }
@@ -825,6 +830,9 @@ function attachTrendTooltip(items, points, width) {
     const left = box.left - chartBox.left + (point.x / width) * box.width;
     tooltip.style.left = `${Math.min(Math.max(left, 60), chartBox.width - 60)}px`;
     tooltip.style.top = `${box.top - chartBox.top + (point.y / 170) * box.height}px`;
+    // Cerca del techo el tooltip va debajo del punto para no cortarse ni
+    // tapar el encabezado y los botones 7d/30d.
+    tooltip.classList.toggle("is-below", point.y < 60);
   };
   const hide = () => {
     tooltip.hidden = true;
@@ -835,7 +843,14 @@ function attachTrendTooltip(items, points, width) {
   svg.addEventListener("pointermove", show);
   svg.addEventListener("pointerdown", show);
   svg.addEventListener("pointerleave", hide);
+  svg.addEventListener("pointercancel", hide);
+  hideTrendTooltip = hide;
 }
+
+// Tocar fuera del gráfico cierra el tooltip (en móvil no hay pointerleave).
+document.addEventListener("pointerdown", (event) => {
+  if (!dom.trendChart.contains(event.target)) hideTrendTooltip();
+});
 
 function setTrendRange(range) {
   trendRange = range;
@@ -845,13 +860,21 @@ function setTrendRange(range) {
   renderTrend(historyItems, currentQuotes?.usd?.value);
 }
 
-async function loadDashboard({ forceRefresh = false } = {}) {
+async function loadDashboard() {
   const plan = getDatePlan();
   const cached = readCache();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, REQUEST_TIMEOUT);
   activeController?.abort();
   activeController = controller;
+  // Una consulta reemplazada por otra más nueva no debe tocar DOM, caché ni
+  // el estado de carga. El aborto por timeout sí sigue: muestra respaldos.
+  const isSuperseded = () => activeController !== controller
+    || (controller.signal.aborted && !timedOut);
 
   setLoadingState(true);
   renderDatePlan(plan);
@@ -860,20 +883,20 @@ async function loadDashboard({ forceRefresh = false } = {}) {
 
   lastLoadAt = Date.now();
   // El histórico viaja en paralelo con las cotizaciones y se pinta al llegar.
-  const historyRequest = loadHistory(controller.signal)
-    .then((history) => {
-      historyItems = history;
-      return history;
-    });
+  const historyRequest = loadHistory(controller.signal);
   historyRequest.catch(() => {});
 
   const quoteRequests = [
     fetchOfficial("usd", plan, controller.signal),
     fetchOfficial("eur", plan, controller.signal),
-    fetchBinance(plan, controller.signal, forceRefresh),
+    fetchBinance(plan, controller.signal),
   ];
 
   const [usdResult, eurResult, parallelResult] = await Promise.allSettled(quoteRequests);
+  if (isSuperseded()) {
+    clearTimeout(timeout);
+    return;
+  }
   const resultMap = { usd: usdResult, eur: eurResult, parallel: parallelResult };
   const quotes = {};
   const failures = [];
@@ -890,16 +913,21 @@ async function loadDashboard({ forceRefresh = false } = {}) {
 
   renderQuotes(quotes, plan);
   dom.headerUpdated.textContent = `Sincronizado ${formatTime()}`;
-  renderSparkline(dom.usdSparkline, []);
 
+  let history = null;
   try {
-    const history = await historyRequest;
-    renderTrend(history, quotes.usd.value);
-    renderSparkline(dom.usdSparkline, history.slice(-7));
+    history = await historyRequest;
   } catch {
-    historyItems = [];
-    renderTrend([], quotes.usd.value);
+    history = null;
   }
+  if (isSuperseded()) {
+    clearTimeout(timeout);
+    return;
+  }
+  // Si el refresco falla (offline) se conserva el último gráfico válido.
+  if (history?.length) historyItems = history;
+  renderTrend(historyItems, quotes.usd.value);
+  renderSparkline(dom.usdSparkline, historyItems.slice(-7));
 
   const binanceLive = quotes.parallel.mode === "binance-p2p";
   const fallbackLabels = failures.map((key) => key === "parallel" ? "Binance" : key === "eur" ? "euro BCV" : "dólar BCV");
@@ -926,7 +954,7 @@ async function loadDashboard({ forceRefresh = false } = {}) {
 }
 
 dom.refreshButton.addEventListener("click", () => {
-  loadDashboard({ forceRefresh: true }).catch(() => {
+  loadDashboard().catch(() => {
     dom.dataState.textContent = "No se pudo actualizar. Intenta de nuevo.";
     setLoadingState(false);
   });
