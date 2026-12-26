@@ -2,7 +2,7 @@
 // - Shell estático (HTML/CSS/JS/íconos): red primero, caché como respaldo offline.
 // - /api/* y APIs externas (DolarApi, BCV Today, Binance): nunca se cachean aquí,
 //   para no servir cotizaciones viejas; el caché de 60 s vive en el CDN.
-const CACHE_NAME = "valor-local-shell-v1";
+const CACHE_NAME = "valor-local-shell-v2";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "favicon.svg", "manifest.json"];
 
 self.addEventListener("install", (event) => {

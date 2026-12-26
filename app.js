@@ -55,6 +55,7 @@ const dom = {
   copyResultButton: document.querySelector("#copyResultButton"),
   trendPeriod: document.querySelector("#trendPeriod"),
   trendRangeButtons: document.querySelectorAll("[data-range]"),
+  rateCards: document.querySelectorAll(".rate-card[data-currency]"),
 };
 
 let activeController = null;
@@ -444,9 +445,7 @@ function renderDatePlan(plan) {
   const fridaySwitchLabel = formatHourLabel(FRIDAY_MONDAY_SWITCH_HOUR);
 
   dom.consultedAt.textContent = formatConsultedAt();
-  dom.effectiveDateLabel.textContent = plan.usesMondayDate
-    ? `Tasa BCV · ${capitalize(effectiveLabel)}`
-    : capitalize(effectiveLabel);
+  dom.effectiveDateLabel.textContent = capitalize(effectiveLabel);
   dom.dateRuleNote.textContent = plan.isMonday
     ? "Si no existe una tasa propia del lunes, dólar y euro BCV toman la tasa oficial más reciente con vigencia hábil."
     : plan.usesMondayDate
@@ -582,9 +581,15 @@ function renderCalculator() {
     .map((item) => item.source);
   const fallbackNotice = binanceIsLive ? "" : " Binance no está disponible; el paralelo es solo referencia.";
 
+  // Resultado principal en grande y el resto como equivalentes cruzados.
+  const [mainLine, ...equivalentLines] = lines;
+  const equivalents = document.createElement("ul");
+  equivalents.className = "calculator-equivalents";
+  equivalents.append(...equivalentLines.map((line) => Object.assign(document.createElement("li"), { textContent: line })));
   dom.calculatorResult.replaceChildren(
     Object.assign(document.createElement("span"), { className: "calculator-origin", textContent: `${originText} =` }),
-    ...lines.map((line) => Object.assign(document.createElement("span"), { className: "calculator-line", textContent: line })),
+    Object.assign(document.createElement("span"), { className: "calculator-main", textContent: mainLine }),
+    equivalents,
   );
   dom.calculatorSource.textContent = `Fuentes usadas: ${[...new Set(sources)].join(", ")}.${fallbackNotice}`;
   lastCalculatorText = [`${originText} equivalen a:`, ...lines.map((line) => `• ${line}`), `Consulta: ${formatConsultedAt()}`].join("\n");
@@ -686,6 +691,21 @@ function renderQuotes(quotes, plan) {
     ? `${parallelIsLive ? "Binance" : "Paralelo (respaldo)"} está ${formatPercent(gap)} ${gap >= 0 ? "sobre" : "bajo"} BCV · Bs. ${formatRate(Math.abs(absoluteGap))}`
     : "Brecha respecto a BCV no disponible";
   renderCalculator();
+  markSelectedCard();
+}
+
+function markSelectedCard() {
+  const currency = dom.calculatorCurrency.value;
+  dom.rateCards.forEach((card) => card.classList.toggle("is-selected", card.dataset.currency === currency));
+}
+
+// Tocar una tarjeta la usa como moneda de origen del conversor.
+function selectCardCurrency(card) {
+  dom.calculatorCurrency.value = card.dataset.currency;
+  renderCalculator();
+  markSelectedCard();
+  dom.calculatorAmount.focus({ preventScroll: true });
+  document.querySelector(".converter")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function createChartPath(points) {
@@ -737,12 +757,16 @@ function renderTrend(allItems, currentValue) {
     return;
   }
 
-  const { points, min, max, width, height, bottom } = makeChartData(items);
+  // El SVG se dibuja al ancho real del contenedor para que textos y puntos
+  // no se encojan en móvil ni dejen márgenes vacíos en escritorio.
+  const chartWidth = Math.max(260, Math.round(dom.trendChart.clientWidth || 620));
+  const { points, min, max, width, height, bottom } = makeChartData(items, chartWidth);
   const line = createChartPath(points);
   const area = `${line} L${points.at(-1).x.toFixed(2)},${bottom} L${points[0].x.toFixed(2)},${bottom} Z`;
   const gridY = [22, 66, 110, 151];
-  // Con 30 días se rotulan ~6 fechas para que no se encimen.
-  const labelStep = Math.max(1, Math.ceil(items.length / 7));
+  // Se rotulan tantas fechas como quepan (~1 cada 80 px) para que no se encimen.
+  const maxLabels = Math.max(3, Math.floor(width / 80));
+  const labelStep = Math.max(1, Math.ceil(items.length / maxLabels));
   const labels = items.map((item, index) => {
     const isLast = index === items.length - 1;
     if (!isLast && index % labelStep !== 0) return "";
@@ -754,14 +778,14 @@ function renderTrend(allItems, currentValue) {
 
   dom.trendChart.innerHTML = `
     <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Evolución del dólar BCV en los últimos ${items.length} días">
-      ${gridY.map((y) => `<line x1="8" y1="${y}" x2="612" y2="${y}" class="chart-grid"></line>`).join("")}
+      ${gridY.map((y) => `<line x1="8" y1="${y}" x2="${width - 8}" y2="${y}" class="chart-grid"></line>`).join("")}
       <path d="${area}" class="chart-area"></path>
       <path d="${line}" class="chart-line"></path>
       ${circles}
       ${labels}
       <line class="chart-cursor" x1="0" y1="16" x2="0" y2="${bottom}" visibility="hidden"></line>
       <circle class="chart-focus" r="5.5" cx="0" cy="0" visibility="hidden"></circle>
-      <text x="612" y="13" text-anchor="end" class="chart-scale">máx. ${formatRate(max)}</text>
+      <text x="${width - 8}" y="13" text-anchor="end" class="chart-scale">máx. ${formatRate(max)}</text>
       <text x="8" y="13" text-anchor="start" class="chart-scale">mín. ${formatRate(min)}</text>
       <rect class="chart-hit" x="0" y="0" width="${width}" height="${height}" fill="transparent"></rect>
     </svg>
@@ -831,7 +855,7 @@ async function loadDashboard({ forceRefresh = false } = {}) {
 
   setLoadingState(true);
   renderDatePlan(plan);
-  dom.dataState.textContent = "Consultando DolarApi…";
+  dom.dataState.textContent = "Consultando…";
   dom.footerMessage.textContent = "Actualización automática activa";
 
   lastLoadAt = Date.now();
@@ -882,9 +906,10 @@ async function loadDashboard({ forceRefresh = false } = {}) {
   if (!binanceLive) fallbackLabels.push("Binance");
   const uniqueFallbackLabels = [...new Set(fallbackLabels)];
   const allLive = failures.length === 0 && binanceLive;
+  document.body.classList.toggle("is-degraded", !allLive);
   dom.dataState.textContent = allLive
-    ? "Datos en vivo · se actualiza cada 10 min"
-    : `Sin conexión en ${uniqueFallbackLabels.join(", ")} · mostrando respaldo`;
+    ? "En vivo · cada 10 min"
+    : `Sin conexión: ${uniqueFallbackLabels.join(", ")}`;
   dom.footerMessage.textContent = allLive
     ? `Última consulta ${formatTime()}`
     : "Revisa tu conexión y vuelve a actualizar";
@@ -908,11 +933,36 @@ dom.refreshButton.addEventListener("click", () => {
 });
 
 dom.calculatorAmount.addEventListener("input", renderCalculator);
-dom.calculatorCurrency.addEventListener("change", renderCalculator);
+dom.calculatorCurrency.addEventListener("change", () => {
+  renderCalculator();
+  markSelectedCard();
+});
+dom.rateCards.forEach((card) => {
+  card.addEventListener("click", (event) => {
+    if (event.target.closest("a")) return;
+    selectCardCurrency(card);
+  });
+  card.addEventListener("keydown", (event) => {
+    if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    selectCardCurrency(card);
+  });
+});
 dom.copyResultButton.addEventListener("click", async () => {
   if (!lastCalculatorText) return;
   const copied = await copyText(lastCalculatorText);
   showToast(copied ? "Resultado copiado." : "No se pudo copiar el resultado.");
+});
+let resizeFrame = null;
+let lastChartWidth = 0;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    const width = dom.trendChart.clientWidth;
+    if (!historyItems.length || Math.abs(width - lastChartWidth) < 4) return;
+    lastChartWidth = width;
+    renderTrend(historyItems, currentQuotes?.usd?.value);
+  });
 });
 dom.trendRangeButtons.forEach((button) => {
   button.addEventListener("click", () => setTrendRange(Number(button.dataset.range)));
